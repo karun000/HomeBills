@@ -1,5 +1,6 @@
 import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from '../components/Icon';
 import DashboardScreen from '../screens/DashboardScreen';
 import AllBillsScreen from '../screens/AllBillsScreen';
@@ -22,6 +23,7 @@ const tabs = [
 export default function TabNavigator() {
   const { colors: theme } = useTheme();
   const { t: translate } = useLanguage();
+  const { bottom } = useSafeAreaInsets();
   return (
     <Tab.Navigator
       screenOptions={{
@@ -29,7 +31,13 @@ export default function TabNavigator() {
         tabBarActiveTintColor: theme.primary,
         tabBarInactiveTintColor: theme.muted,
         tabBarLabelStyle: { fontSize: 10, fontWeight: '600' },
-        tabBarStyle: { height: 64, paddingTop: 6, paddingBottom: 8, borderTopColor: theme.border, backgroundColor: theme.card },
+        tabBarStyle: {
+          height: 64 + bottom,
+          paddingTop: 6,
+          paddingBottom: 8 + bottom,
+          borderTopColor: theme.border,
+          backgroundColor: theme.card,
+        },
       }}
     >
       {tabs.map((t) => (
