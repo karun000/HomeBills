@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, ReactNode } from 'react';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import { colors as light } from '../theme';
 export const darkColors = { ...light, bg: '#0F172A', card: '#1E293B', text: '#F8FAFC', muted: '#94A3B8', border: '#334155', primarySoft: '#193B70' };
 const file = `${FileSystem.documentDirectory || ''}home-theme.json`;

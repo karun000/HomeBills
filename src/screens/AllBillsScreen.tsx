@@ -5,23 +5,24 @@ import AppHeader from '../components/AppHeader';
 import BillRow from '../components/BillRow';
 import Button from '../components/Button';
 import Icon from '../components/Icon';
+import { money } from '../data/mock';
 import { useBills } from '../context/BillsContext';
 import { colors } from '../theme';
 import { useTheme } from '../context/ThemeContext';
 import { useLanguage } from '../context/LanguageContext';
 
-const filters = ['All', 'Unpaid', 'Paid', 'Awaiting Reading'] as const;
 
 export default function AllBillsScreen({ navigation }: any) {
-  const [filter, setFilter] = useState<(typeof filters)[number]>('All');
   const [query, setQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const { bills, removeBills, syncError } = useBills();
   const { colors: theme } = useTheme();
   const { t } = useLanguage();
-  const list = bills.filter(
-    (b) => (filter === 'All' || b.status === filter) && b.name.toLowerCase().includes(query.toLowerCase()),
-  );
+  const search = query.trim().toLowerCase();
+  const list = bills.filter((bill) => bill.name.toLowerCase().includes(search)
+    || bill.category.toLowerCase().includes(search)
+    || t(bill.category).toLowerCase().includes(search));
+  const total = list.reduce((sum, bill) => sum + (bill.amount ?? 0), 0);
   const selectionMode = selectedIds.length > 0;
   const toggleSelection = (id: string) => setSelectedIds((current) => (
     current.includes(id) ? current.filter((selectedId) => selectedId !== id) : [...current, id]
@@ -54,12 +55,9 @@ export default function AllBillsScreen({ navigation }: any) {
         <Icon name="mdi:magnify" size={20} color={colors.muted} />
         <TextInput placeholder={t('Search bills...')} placeholderTextColor={theme.muted} value={query} onChangeText={setQuery} style={{ flex: 1, color: theme.text }} />
       </View>
-      <View style={styles.filters}>
-        {filters.map((f) => (
-          <TouchableOpacity key={f} onPress={() => setFilter(f)} style={[styles.pill, { backgroundColor: filter === f ? theme.primary : theme.card }, filter === f && styles.pillOn]}>
-            <Text style={[styles.pillText, { color: filter === f ? '#fff' : theme.text }]}>{t(f)}</Text>
-          </TouchableOpacity>
-        ))}
+      <View style={styles.total}>
+        <Text style={{ color: theme.text }}>{t('Total Expenses')}</Text>
+        <Text style={[styles.totalAmount, { color: theme.text }]}>{money(total)}</Text>
       </View>
       {selectionMode && (
         <View style={styles.selectionBar}>
@@ -92,14 +90,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#E9EEF7',
     borderRadius: 14, paddingHorizontal: 14, height: 46, marginBottom: 12,
   },
-  filters: { flexDirection: 'row', gap: 8, marginBottom: 14 },
+  total: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 14 },
+  totalAmount: { fontWeight: '800' },
   selectionBar: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 14 },
   syncWarning: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9, marginBottom: 14 },
   syncWarningText: { fontSize: 12, fontWeight: '600' },
   selectionCount: { flex: 1, fontWeight: '700' },
   cancelSelection: { fontWeight: '600', paddingVertical: 10 },
   deleteButton: { height: 42, borderRadius: 10, paddingHorizontal: 14 },
-  pill: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, backgroundColor: '#E9EEF7' },
-  pillOn: { backgroundColor: colors.primary },
-  pillText: { fontSize: 12, fontWeight: '600', color: colors.text },
 });

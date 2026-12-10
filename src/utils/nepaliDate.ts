@@ -88,5 +88,8 @@ export const todayBs = () => adToBs(new Date());
 export const bsMonthLabel = (year: number, month: number, language: 'en' | 'ne' = 'en') => `${(language === 'ne' ? BS_MONTHS_NE : BS_MONTHS_EN)[month - 1]} ${localizeDigits(String(year), language)}`;
 export const formatBs = (value: string) => { const { year, month, day } = parseBs(value); return `${year}-${pad(month)}-${pad(day)}`; };
 export const formatBsLong = (value: string, language: 'en' | 'ne' = 'en') => { const { year, month, day } = parseBs(value); return `${localizeDigits(String(day), language)} ${(language === 'ne' ? BS_MONTHS_NE : BS_MONTHS_EN)[month - 1]} ${localizeDigits(String(year), language)}`; };
-export const getBsMonth = (year: number, month: number) => ({ days: MONTH_DAYS[year]?.[month - 1] || 0, firstWeekday: bsToAd(`${year}-${pad(month)}-01`).getUTCDay() });
+export const getBsMonth = (year: number, month: number) => {
+  const days = MONTH_DAYS[year]?.[month - 1] ?? 0;
+  return { days, firstWeekday: days ? bsToAd(`${year}-${pad(month)}-01`).getUTCDay() : 0 };
+};
 

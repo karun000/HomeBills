@@ -1,20 +1,11 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Icon from './Icon';
-import StatusBadge from './StatusBadge';
 import { Bill, money } from '../data/mock';
 import { colors, radius, shadow } from '../theme';
 import { useTheme } from '../context/ThemeContext';
 import { useLanguage } from '../context/LanguageContext';
-import { adToBs, formatBsLong } from '../utils/nepaliDate';
-
-const paidDateLabel = (value: string, language: 'en' | 'ne') => {
-  try {
-    return formatBsLong(adToBs(value), language);
-  } catch {
-    return value.slice(0, 10);
-  }
-};
+import { formatBsLong } from '../utils/nepaliDate';
 
 export default function BillRow({ bill, onPress, onLongPress, selected = false, selectionMode = false }: { bill: Bill; onPress?: () => void; onLongPress?: () => void; selected?: boolean; selectionMode?: boolean }) {
   const { colors: theme } = useTheme();
@@ -37,12 +28,12 @@ export default function BillRow({ bill, onPress, onLongPress, selected = false, 
       )}
       <View style={styles.info}>
         <Text style={[styles.name, { color: theme.text }]}>{bill.name}</Text>
-        <Text style={[styles.amount, { color: theme.text }]}>{bill.amount == null ? t('Awaiting Reading') : money(bill.amount)}</Text>
-        {bill.category === 'Electricity' && <Text style={styles.detail}>{bill.units ?? '—'} units × {bill.rate ?? '—'}</Text>}
+        <Text style={[styles.amount, { color: theme.text }]}>
+          {bill.amount == null ? t('Awaiting Reading') : `${t('Total Expense')} · ${money(bill.amount)}`}
+        </Text>
+        {bill.category === 'Electricity' && (bill.rooms?.length ? bill.rooms.map((room) => <Text key={room.id} style={styles.detail}>{room.name}: {room.units} units</Text>) : <Text style={styles.detail}>{bill.units ?? '—'} units × {bill.rate ?? '—'}</Text>)}
         <Text style={[styles.detail, { color: theme.muted }]}>{t('Date')}: {formatBsLong(bill.date, language)}</Text>
-        {bill.paidAt && <Text style={[styles.detail, { color: theme.muted }]}>{t('Paid on')}: {paidDateLabel(bill.paidAt, language)}</Text>}
       </View>
-      <StatusBadge status={bill.status} />
       {selectionMode ? (
         <View style={styles.trailingSpace} />
       ) : (

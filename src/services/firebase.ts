@@ -2,7 +2,7 @@ import { initializeApp } from 'firebase/app';
 import { initializeAuth } from 'firebase/auth';
 import * as authSdk from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 
 type FirebaseLogDetails = Record<string, unknown>;
 type FirebaseErrorInfo = { code?: string; message?: string };

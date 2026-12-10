@@ -45,7 +45,7 @@ export default function DonutChart({ total, data = categories }: { total: string
 }
 
 const styles = StyleSheet.create({
-  center: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  center: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   currency: { fontWeight: '600', fontSize: 10, color: colors.muted },
   total: { fontWeight: '800', fontSize: 15, color: colors.text },
   sub: { fontSize: 10, color: colors.muted },

@@ -1,63 +1,49 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { Bill } from '../data/mock';
-import { colors } from '../theme';
-import { adToBs, BS_MONTHS_EN, BS_MONTHS_NE, todayBs } from '../utils/nepaliDate';
-import { useLanguage } from '../context/LanguageContext';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useTheme } from '../context/ThemeContext';
 
-const graphDateFor = (bill: Bill) => {
-  if (!bill.paidAt) return bill.date;
-  try {
-    return adToBs(bill.paidAt);
-  } catch {
-    return bill.date;
-  }
-};
+type MonthlyBar = { month: number; label: string; amount: number; accessibilityLabel: string };
 
-export default function BarMini({ bills }: { bills: Bill[] }) {
-  const { language } = useLanguage();
-  const [currentYear, currentMonth] = todayBs().split('-').map(Number);
-  const currentMonthIndex = currentYear * 12 + currentMonth - 1;
-  const firstMonthIndex = currentMonthIndex - 5;
-  const monthNames = language === 'ne' ? BS_MONTHS_NE : BS_MONTHS_EN;
-  const monthlyBars = Array.from({ length: 6 }, (_, index) => {
-    const monthIndex = firstMonthIndex + index;
-    const month = monthIndex % 12;
-    return {
-      m: monthNames[month],
-      monthIndex,
-      amount: 0,
-      active: index === 5,
-    };
-  });
+export default function BarMini({ bars, selected, onSelect }: {
+  bars: MonthlyBar[];
+  selected: number;
+  onSelect: (month: number) => void;
+}) {
+  const { colors: theme } = useTheme();
+  const maxAmount = Math.max(0, ...bars.map((bar) => bar.amount));
 
-  bills.forEach((bill) => {
-    const match = /^(\d{4})-(\d{1,2})-\d{1,2}$/.exec(graphDateFor(bill));
-    if (!match || bill.amount == null || !Number.isFinite(bill.amount)) return;
-    const year = Number(match[1]);
-    const month = Number(match[2]);
-    if (month < 1 || month > 12) return;
-    const monthIndex = year * 12 + month - 1;
-    const bar = monthlyBars.find((item) => item.monthIndex === monthIndex);
-    if (bar) bar.amount += bill.amount;
-  });
-
-  const maxAmount = Math.max(...monthlyBars.map((bar) => bar.amount));
   return (
     <View style={styles.row}>
-      {monthlyBars.map((bar) => (
-        <View key={bar.monthIndex} style={styles.col}>
-          <View style={[styles.bar, { height: maxAmount ? Math.max(3, (bar.amount / maxAmount) * 64) : 3, backgroundColor: bar.active ? colors.primary : '#BBD4FA' }]} />
-          <Text style={styles.label}>{bar.m}</Text>
-        </View>
-      ))}
+      {bars.map((bar) => {
+        const active = bar.month === selected;
+        const height = maxAmount ? Math.max(3, (bar.amount / maxAmount) * 64) : 3;
+        return (
+          <TouchableOpacity
+            key={bar.month}
+            style={styles.column}
+            accessibilityRole="button"
+            accessibilityLabel={bar.accessibilityLabel}
+            accessibilityState={{ selected: active }}
+            onPress={() => onSelect(bar.month)}
+          >
+            <View style={styles.track}>
+              <View style={[styles.bar, { height, backgroundColor: active ? theme.primary : theme.primarySoft }]} />
+            </View>
+            <Text style={[styles.label, { color: active ? theme.text : theme.muted }, active && styles.selectedLabel]}>
+              {bar.label}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, height: 90 },
-  col: { alignItems: 'center', justifyContent: 'flex-end' },
-  bar: { width: 14, borderRadius: 4 },
-  label: { fontSize: 8, color: colors.muted, marginTop: 3 },
+  row: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  column: { flex: 1, minWidth: 0, alignItems: 'center', borderRadius: 8, paddingVertical: 4 },
+  track: { height: 64, justifyContent: 'flex-end', alignItems: 'center', width: '100%' },
+  bar: { width: '50%', maxWidth: 24, borderRadius: 4 },
+  label: { width: '100%', fontSize: 11, textAlign: 'center', marginTop: 4 },
+  selectedLabel: { fontWeight: '700' },
 });

@@ -1,27 +1,29 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, ReactNode } from 'react';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import { collection, deleteDoc, doc, onSnapshot, setDoc } from 'firebase/firestore';
-import { Bill, categoryMeta, Status } from '../data/mock';
+import { Bill, categoryMeta } from '../data/mock';
 import { db, logFirebaseError, logFirebaseEvent } from '../services/firebase';
 import { useAuth } from './AuthContext';
 import { adToBs, todayBs } from '../utils/nepaliDate';
 
-type NewBill = Omit<Bill, 'id' | 'status' | 'icon' | 'tint'> & { status?: Status };
-type Ctx = { bills: Bill[]; loading: boolean; syncing: boolean; syncError: string | null; addBill: (b: NewBill) => Promise<Bill>; updateBill: (id: string, p: Partial<Bill>) => Promise<void>; removeBill: (id: string) => Promise<void>; removeBills: (ids: string[]) => Promise<void>; togglePaid: (id: string) => Promise<void> };
+type NewBill = Omit<Bill, 'id' | 'icon' | 'tint'>;
+type SaveOptions = { backgroundSync?: boolean };
+type Ctx = { bills: Bill[]; loading: boolean; syncing: boolean; syncError: string | null; addBill: (b: NewBill, options?: SaveOptions) => Promise<Bill>; updateBill: (id: string, p: Partial<Bill>, options?: SaveOptions) => Promise<void>; removeBill: (id: string) => Promise<void>; removeBills: (ids: string[]) => Promise<void> };
 const BillsCtx = createContext<Ctx>({} as Ctx);
 const isOfflineError = (error: unknown) => {
   const value = error as { code?: string; message?: string };
   return ['unavailable', 'deadline-exceeded', 'failed-precondition', 'network-request-failed'].includes(value?.code || '')
     || /network|offline|timeout|unavailable/i.test(value?.message || '');
 };
-type StoredBill = Omit<Bill, 'date'> & { date?: string; due?: string };
-const statusFor = (paidAt?: string, amount?: number | null): Status => { if (amount == null) return 'Awaiting Reading'; return paidAt ? 'Paid' : 'Unpaid'; };
+type StoredBill = Omit<Bill, 'date'> & { date?: string; due?: string; status?: string; paidAt?: string };
 const normaliseBill = (stored: StoredBill): Bill => {
   const { due, ...bill } = stored;
+  delete bill.status;
+  delete bill.paidAt;
   const storedDate = stored.date || due || todayBs();
   const year = Number(storedDate.slice(0, 4));
   const date = stored.calendar !== 'bs' && year >= 1900 && year <= 2040 ? adToBs(storedDate) : storedDate;
-  return { ...bill, date, calendar: 'bs', status: statusFor(stored.paidAt, stored.amount) };
+  return { ...bill, date, calendar: 'bs' };
 };
 export const useBills = () => useContext(BillsCtx);
 
@@ -32,16 +34,27 @@ export function BillsProvider({ children }: { children: ReactNode }) {
   const deletedFile = userId ? `${FileSystem.documentDirectory || ''}home-bills-deleted-${userId}.json` : '';
   const localRef = useRef<Bill[]>([]);
   const deletedRef = useRef<string[]>([]);
-  const persistLocal = useCallback(async (next: Bill[]) => {
+  const pendingCacheWrite = useRef(Promise.resolve());
+  const persistLocal = useCallback(async (next: Bill[], requireCache = false) => {
+    const previous = localRef.current;
     localRef.current = next;
     setBills(next);
     logFirebaseEvent('Local bill cache update started', { billCount: next.length, cacheEnabled: Boolean(cacheFile) });
     if (cacheFile) {
       try {
-        await FileSystem.writeAsStringAsync(cacheFile, JSON.stringify(next));
+        const write = pendingCacheWrite.current.then(() => FileSystem.writeAsStringAsync(cacheFile, JSON.stringify(next)));
+        pendingCacheWrite.current = write.catch(() => {});
+        await write;
         logFirebaseEvent('Local bill cache update succeeded', { billCount: next.length });
       } catch (error) {
         logFirebaseError('Local bill cache update failed', error, { billCount: next.length });
+        if (requireCache) {
+          if (localRef.current === next) {
+            localRef.current = previous;
+            setBills(previous);
+          }
+          throw error;
+        }
       }
     }
   }, [cacheFile]);
@@ -80,6 +93,7 @@ export function BillsProvider({ children }: { children: ReactNode }) {
   }, [userId]);
   useEffect(() => {
     let unsubscribe: undefined | (() => void); let retry: ReturnType<typeof setInterval> | undefined; let active = true;
+    localRef.current = [];
     setLoading(true); setBills([]); setSyncError(null);
     logFirebaseEvent('Bills provider user session changed', { authenticated: Boolean(userId), uid: userId || null });
     if (!userId) { setLoading(false); logFirebaseEvent('Cloud bill sync skipped: no authenticated user'); return () => {}; }
@@ -97,8 +111,9 @@ export function BillsProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         logFirebaseError('Local deletion queue unavailable or invalid', error);
       }
+      if (!active) return;
       localRef.current = local; deletedRef.current = deleted;
-      if (active) { setBills(local); setLoading(false); }
+      setBills(local); setLoading(false);
       const startCloudListener = async () => {
         if (!active || unsubscribe) return;
         const collectionPath = `users/${userId}/bills`;
@@ -140,8 +155,9 @@ export function BillsProvider({ children }: { children: ReactNode }) {
           }
           if (active) {
             const merged = [...remoteById.values()]; const mergedIds = new Set(merged.map(b => b.id));
-            currentLocal.filter(b => !removed.has(b.id) && !mergedIds.has(b.id)).forEach(b => merged.push(b));
-            currentLocal.forEach(b => { const i = merged.findIndex(x => x.id === b.id); if (i >= 0 && (b.updatedAt || 0) > (merged[i].updatedAt || 0)) merged[i] = b; });
+            const latestLocal = localRef.current;
+            latestLocal.filter(b => !removed.has(b.id) && !mergedIds.has(b.id)).forEach(b => merged.push(b));
+            latestLocal.forEach(b => { const i = merged.findIndex(x => x.id === b.id); if (i >= 0 && (b.updatedAt || 0) > (merged[i].updatedAt || 0)) merged[i] = b; });
             await persistLocal(merged);
             logFirebaseEvent('Bill sync reconciliation completed', { mergedBillCount: merged.length });
           }
@@ -158,8 +174,28 @@ export function BillsProvider({ children }: { children: ReactNode }) {
     })();
     return () => { active = false; unsubscribe?.(); if (retry) clearInterval(retry); };
   }, [userId, cacheFile, deletedFile, cloudWrite, persistDeleted, persistLocal]);
-  const addBill = useCallback(async (input: NewBill) => { const meta = categoryMeta[input.category] || { icon: 'mdi:file-document-outline', tint: '#1F6FEB' }; const b: Bill = { ...input, id: `${Date.now()}-${Math.random()}`, icon: meta.icon, tint: meta.tint, calendar: 'bs', status: statusFor(input.paidAt, input.amount), updatedAt: Date.now() }; const next = [b, ...bills]; await persistLocal(next); await cloudWrite(b); return b; }, [bills, cloudWrite, persistLocal]);
-  const updateBill = useCallback(async (id: string, p: Partial<Bill>) => { const current = bills.find(b => b.id === id); if (!current) return; const updated = { ...current, ...p, calendar: 'bs' as const, status: statusFor(p.paidAt === undefined ? current.paidAt : p.paidAt, p.amount === undefined ? current.amount : p.amount), updatedAt: Date.now() }; await persistLocal(bills.map(b => b.id === id ? updated : b)); await cloudWrite(updated); }, [bills, cloudWrite, persistLocal]);
+  const addBill = useCallback(async (input: NewBill, options?: SaveOptions) => {
+    const meta = categoryMeta[input.category] || { icon: 'mdi:file-document-outline', tint: '#1F6FEB' };
+    const bill: Bill = {
+      ...input, id: `${Date.now()}-${Math.random()}`, icon: meta.icon, tint: meta.tint,
+      calendar: 'bs', updatedAt: Date.now(),
+    };
+    await persistLocal([bill, ...localRef.current], options?.backgroundSync);
+    const sync = cloudWrite(bill);
+    if (options?.backgroundSync) void sync.catch(() => {});
+    else await sync;
+    return bill;
+  }, [cloudWrite, persistLocal]);
+
+  const updateBill = useCallback(async (id: string, patch: Partial<Bill>, options?: SaveOptions) => {
+    const current = localRef.current.find((bill) => bill.id === id);
+    if (!current) return;
+    const updated = { ...current, ...patch, calendar: 'bs' as const, updatedAt: Date.now() };
+    await persistLocal(localRef.current.map((bill) => bill.id === id ? updated : bill), options?.backgroundSync);
+    const sync = cloudWrite(updated);
+    if (options?.backgroundSync) void sync.catch(() => {});
+    else await sync;
+  }, [cloudWrite, persistLocal]);
   const removeBills = useCallback(async (ids: string[]) => {
     const idSet = new Set(ids);
     await persistLocal(bills.filter(b => !idSet.has(b.id)));
@@ -184,7 +220,6 @@ export function BillsProvider({ children }: { children: ReactNode }) {
     })();
   }, [bills, persistDeleted, persistLocal, userId]);
   const removeBill = useCallback(async (id: string) => removeBills([id]), [removeBills]);
-  const togglePaid = useCallback(async (id: string) => { const b = bills.find(x => x.id === id); if (b) await updateBill(id, { paidAt: b.paidAt ? undefined : new Date().toISOString() }); }, [bills, updateBill]);
-  const value = useMemo(() => ({ bills, loading, syncing, syncError, addBill, updateBill, removeBill, removeBills, togglePaid }), [bills, loading, syncing, syncError, addBill, updateBill, removeBill, removeBills, togglePaid]);
+  const value = useMemo(() => ({ bills, loading, syncing, syncError, addBill, updateBill, removeBill, removeBills }), [bills, loading, syncing, syncError, addBill, updateBill, removeBill, removeBills]);
   return <BillsCtx.Provider value={value}>{children}</BillsCtx.Provider>;
 }

@@ -41,7 +41,7 @@ export default function SettingsScreen() {
       <Card style={styles.group}>
         <Row icon="mdi:bell" color={colors.primary} title={t('Notifications')} sub={t('Bill reminders and alerts')} />
         <Row icon="mdi:calendar-sync-outline" color={colors.primary} title={t('Recurring Reminders')} sub={t('Manage reminder preferences')} />
-        <Row icon="mdi:view-grid" color={colors.primary} title={t('Payment Categories')} sub={t('Customize your bill categories')} />
+        <Row icon="mdi:view-grid" color={colors.primary} title={t('Expense Categories')} sub={t('Customize your bill categories')} />
         <Row icon="mdi:currency-usd-circle" color={colors.primary} title={t('Currency')} sub="NPR (रु)" />
       </Card>
 

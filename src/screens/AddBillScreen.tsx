@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Alert, Modal, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
+import React, { useMemo, useRef, useState } from 'react';
+import { Alert, Modal, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import Screen from '../components/Screen';
 import AppHeader from '../components/AppHeader';
 import Card from '../components/Card';
@@ -7,12 +7,14 @@ import TextField from '../components/TextField';
 import Button from '../components/Button';
 import Icon from '../components/Icon';
 import { useBills } from '../context/BillsContext';
-import { categoryMeta, money } from '../data/mock';
+import { Bill, categoryMeta, ElectricityRoom, money } from '../data/mock';
 import { useTheme } from '../context/ThemeContext';
 import { useLanguage } from '../context/LanguageContext';
-import { BS_WEEKDAYS_EN, BS_WEEKDAYS_NE, bsMonthLabel, getBsMonth, localizeDigits, parseBs, todayBs } from '../utils/nepaliDate';
+import { BS_MONTHS_EN, BS_MONTHS_NE, BS_WEEKDAYS_EN, BS_WEEKDAYS_NE, bsMonthLabel, getBsMonth, localizeDigits, parseBs, todayBs } from '../utils/nepaliDate';
 
 const categories = ['Electricity', 'Internet', 'Rent', 'Water Bill', 'Garbage Bill', 'Cooking Gas'];
+type RoomInput = { id: string; name: string; previous: string; current: string };
+const roomId = () => `${Date.now()}-${Math.random()}`;
 
 export default function AddBillScreen({ navigation, route }: any) {
   const { addBill, updateBill, removeBill, bills } = useBills();
@@ -21,17 +23,32 @@ export default function AddBillScreen({ navigation, route }: any) {
   const existing = bills.find((bill) => bill.id === route?.params?.billId);
   const editing = Boolean(existing);
 
-  const [name, setName] = useState(existing?.name || '');
+  const [date, setDate] = useState(() => existing?.date || todayBs());
+  const [todayMonth] = useState(() => parseBs(todayBs()).month);
+  const [nameInput, setNameInput] = useState<string | undefined>(existing?.name);
   const [category, setCategory] = useState(existing?.category || 'Electricity');
   const [amount, setAmount] = useState(existing?.amount == null ? '' : String(existing.amount));
-  const [date, setDate] = useState(existing?.date || todayBs());
   const [repeat, setRepeat] = useState(existing?.recurring ?? true);
   const [notes, setNotes] = useState(existing?.notes || '');
-  const [previous, setPrevious] = useState(String(existing?.previousReading ?? [...bills]
-    .filter((bill) => bill.category === 'Electricity' && bill.currentReading != null)
-    .sort((a, b) => (b.date > a.date ? 1 : -1))[0]?.currentReading ?? ''));
-  const [current, setCurrent] = useState(String(existing?.currentReading ?? ''));
-  const [rate, setRate] = useState(String(existing?.rate ?? ''));
+  const [rateInput, setRateInput] = useState<string | undefined>(existing?.rate?.toString());
+  const saving = useRef(false);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const lastElectricityBill = useMemo(() => {
+    const candidates = bills.filter((bill) => bill.category === 'Electricity' && bill.id !== existing?.id
+      && (bill.currentReading != null || bill.rooms?.length));
+    const linkedBill = candidates.find((bill) => bill.id === existing?.previousBillId && bill.date <= date);
+    return linkedBill ?? candidates
+      .filter((bill) => editing ? bill.date < date : bill.date <= date)
+      .sort((a, b) => b.date.localeCompare(a.date) || (b.updatedAt || 0) - (a.updatedAt || 0))[0];
+  }, [bills, date, editing, existing?.id, existing?.previousBillId]);
+
+  const [roomInputs, setRooms] = useState<RoomInput[]>(() => {
+    if (existing?.rooms?.length) return existing.rooms.map((room) => ({ id: room.id, name: room.name, previous: String(room.previousReading), current: String(room.currentReading) }));
+    if (!editing && lastElectricityBill?.rooms?.length) return lastElectricityBill.rooms.map((room) => ({ id: room.id, name: room.name, previous: '', current: '' }));
+    return [{ id: roomId(), name: 'Room 1', previous: String(existing?.previousReading ?? ''), current: String(existing?.currentReading ?? '') }];
+  });
+  const [firstRoomId] = useState(roomInputs[0].id);
   const [showCategories, setShowCategories] = useState(false);
   const initialDate = existing?.date || todayBs();
   const initialParts = initialDate.split('-').map(Number);
@@ -40,47 +57,65 @@ export default function AddBillScreen({ navigation, route }: any) {
   const [calendarMonth, setCalendarMonth] = useState(initialParts[1]);
 
   const electricity = category === 'Electricity';
-  const p = Number(previous);
-  const c = Number(current);
+
+  const monthName = (language === 'ne' ? BS_MONTHS_NE : BS_MONTHS_EN)[todayMonth - 1];
+  const name = nameInput ?? `${t(category)} - ${monthName}`;
+  const rate = rateInput ?? (!editing ? String(lastElectricityBill?.rate ?? '') : '');
+  const rooms = roomInputs.map((room) => {
+    const previousRoom = lastElectricityBill?.rooms?.find((item) => item.id === room.id)
+      ?? lastElectricityBill?.rooms?.find((item) => item.name.trim().toLowerCase() === room.name.trim().toLowerCase());
+    const previousReading = previousRoom?.currentReading ?? (
+      room.id === firstRoomId && !lastElectricityBill?.rooms?.length
+        ? lastElectricityBill?.currentReading
+        : undefined
+    );
+    return {
+      ...room,
+      previous: previousReading == null ? room.previous : String(previousReading),
+      inherited: previousReading != null,
+    };
+  });
   const r = Number(rate);
-  const units = current !== '' && previous !== '' ? c - p : 0;
+  const roomUnits = rooms.map((room) => room.current !== '' && room.previous !== '' ? Number(room.current) - Number(room.previous) : 0);
+  const units = electricity ? roomUnits.reduce((sum, value) => sum + value, 0) : 0;
   const calculated = units >= 0 && rate !== '' ? Math.round(units * r * 100) / 100 : null;
 
   const save = async () => {
+    if (saving.current) return;
     if (!name.trim() || !date) return Alert.alert('Missing details', 'Enter a bill name and date.');
     try { parseBs(date); } catch { return Alert.alert('Check date', 'Enter a valid Nepali date in YYYY-MM-DD format.'); }
-    if (electricity && (previous === '' || current === '' || rate === '' || !Number.isFinite(units) || units < 0 || r <= 0)) {
-      return Alert.alert('Check readings', 'Current reading must be at least the previous reading and rate must be positive.');
+    if (electricity && (!rooms.length || rooms.some((room, index) => !room.name.trim() || room.previous === '' || room.current === '' || !Number.isFinite(Number(room.previous)) || !Number.isFinite(Number(room.current)) || roomUnits[index] < 0) || rate === '' || !Number.isFinite(units) || units < 0 || !Number.isFinite(r) || r <= 0)) {
+      return Alert.alert('Check readings', 'Enter a name for every room, make sure each current reading is at least its previous reading, and enter a positive rate.');
     }
     if (!electricity && (!amount || !Number.isFinite(Number(amount)) || Number(amount) < 0)) {
       return Alert.alert('Check amount', 'Enter a valid amount.');
     }
 
-    const fields: any = {
+    const fields: Pick<Bill, 'name' | 'category' | 'amount' | 'date' | 'recurring' | 'notes' | 'previousBillId' | 'previousReading' | 'currentReading' | 'rate' | 'units' | 'rooms'> = {
       name: name.trim(),
       category,
       amount: electricity ? calculated : Number(amount),
       date,
       recurring: repeat,
       notes,
-      previousReading: electricity ? p : undefined,
-      currentReading: electricity ? c : undefined,
+      previousBillId: electricity && rooms.some((room) => room.inherited) ? lastElectricityBill?.id : undefined,
+      previousReading: electricity && rooms.length === 1 ? Number(rooms[0].previous) : undefined,
+      currentReading: electricity && rooms.length === 1 ? Number(rooms[0].current) : undefined,
       rate: electricity ? r : undefined,
       units: electricity ? units : undefined,
+      rooms: electricity ? rooms.map((room, index): ElectricityRoom => ({ id: room.id, name: room.name.trim(), previousReading: Number(room.previous), currentReading: Number(room.current), units: roomUnits[index] })) : undefined,
     };
 
+    saving.current = true;
+    setIsSaving(true);
     try {
-      if (editing) await updateBill(existing!.id, fields);
-      else await addBill(fields);
-      navigation.goBack();
-    } catch (error) {
-      const firebaseError = error as { code?: string; message?: string };
-      const details = [firebaseError.code, firebaseError.message].filter(Boolean).join(': ');
-      Alert.alert(
-        'Firebase sync failed',
-        `The bill is saved on this device, but not confirmed in Firebase.${details ? `\n${details}` : ''}`,
-        [{ text: 'OK', onPress: () => navigation.goBack() }],
-      );
+      if (existing) await updateBill(existing.id, fields, { backgroundSync: true });
+      else await addBill(fields, { backgroundSync: true });
+      if (navigation.isFocused()) navigation.goBack();
+    } catch {
+      saving.current = false;
+      setIsSaving(false);
+      Alert.alert(t('Could not save bill'));
     }
   };
 
@@ -116,23 +151,33 @@ export default function AddBillScreen({ navigation, route }: any) {
   };
   const changeCalendarMonth = (delta: number) => {
     const next = new Date(calendarYear, calendarMonth - 1 + delta, 1);
-    setCalendarYear(next.getFullYear());
-    setCalendarMonth(next.getMonth() + 1);
+    const year = next.getFullYear();
+    const month = next.getMonth() + 1;
+    if (!getBsMonth(year, month).days) return;
+    setCalendarYear(year);
+    setCalendarMonth(month);
   };
 
   return (
-    <Screen transparent style={styles.modalOverlay}>
+    <Screen transparent scroll={false} style={styles.modalOverlay}>
       <View style={[styles.popup, { backgroundColor: theme.card }]}>
       <AppHeader title={editing ? t('Edit Bill') : t('Add Bill')} onBack={() => navigation.goBack()} center />
+      <ScrollView
+        style={styles.formScroll}
+        contentContainerStyle={styles.formContent}
+        showsVerticalScrollIndicator
+        nestedScrollEnabled
+        keyboardShouldPersistTaps="handled"
+      >
       <Card>
-        <TextField label={t('Bill Name')} placeholder="e.g. Electricity" value={name} onChangeText={setName} />
+        <TextField label={t('Bill Name')} placeholder="e.g. Electricity" value={name} onChangeText={setNameInput} />
         <Text style={[styles.label, { color: theme.text }]}>{t('Category')}</Text>
         <TouchableOpacity
           style={[styles.select, { backgroundColor: theme.card, borderColor: theme.border }]}
           onPress={() => setShowCategories(!showCategories)}
         >
           <Icon name={meta.icon} size={18} color={meta.tint} />
-          <Text style={{ flex: 1, color: theme.text }}>{category}</Text>
+          <Text style={{ flex: 1, color: theme.text }}>{t(category)}</Text>
           <Icon name="mdi:chevron-down" size={18} color={theme.muted} />
         </TouchableOpacity>
         {showCategories && (
@@ -146,16 +191,37 @@ export default function AddBillScreen({ navigation, route }: any) {
                 }}
                 style={[styles.option, { backgroundColor: theme.card, borderBottomColor: theme.border }]}
               >
-                <Text style={{ color: theme.text }}>{item}</Text>
+                <Text style={{ color: theme.text }}>{t(item)}</Text>
               </TouchableOpacity>
             ))}
           </View>
         )}
         {electricity ? (
           <>
-            <TextField label={t('Previous Reading (kWh)')} placeholder="0" value={previous} onChangeText={setPrevious} keyboardType="decimal-pad" />
-            <TextField label={t('Current Reading (kWh)')} placeholder="0" value={current} onChangeText={setCurrent} keyboardType="decimal-pad" />
-            <TextField label={t('Rate per Unit')} placeholder="0.00" value={rate} onChangeText={setRate} keyboardType="decimal-pad" />
+            {rooms.map((room, index) => (
+              <View key={room.id} style={[styles.room, { borderColor: theme.border }]}>
+                <View style={styles.roomHeader}>
+                  <Text style={[styles.roomTitle, { color: theme.text }]}>Room {index + 1}</Text>
+                  {rooms.length > 1 && <TouchableOpacity onPress={() => setRooms((items) => items.filter((item) => item.id !== room.id))}><Icon name="mdi:delete" size={20} color={theme.muted} /></TouchableOpacity>}
+                </View>
+                <TextField label={t('Room Name')} placeholder="e.g. Ground Floor" value={room.name} onChangeText={(value) => setRooms((items) => items.map((item) => item.id === room.id ? { ...item, name: value } : item))} />
+                {!room.inherited && <TextField label={t('Previous Reading (unit)')} placeholder="0" value={room.previous} onChangeText={(value) => setRooms((items) => items.map((item) => item.id === room.id ? { ...item, previous: value } : item))} keyboardType="decimal-pad" />}
+                <TextField label={t('Current Reading (unit)')} placeholder="0" value={room.current} onChangeText={(value) => setRooms((items) => items.map((item) => item.id === room.id ? { ...item, current: value } : item))} keyboardType="decimal-pad" />
+                <View style={styles.roomReadings}>
+                  <Text style={[styles.roomUnits, { color: theme.primary }]}>
+                    {t('Units used')}: {roomUnits[index] >= 0 ? localizeDigits(roomUnits[index].toFixed(2), language) : t('Invalid')}
+                  </Text>
+                  <Text style={[styles.roomUnits, { color: theme.primary }]}>
+                    {t('Previous reading')}: {room.previous === '' ? '—' : localizeDigits(room.previous, language)}
+                  </Text>
+                </View>
+              </View>
+            ))}
+            <TouchableOpacity style={[styles.addRoom, { borderColor: theme.primary }]} onPress={() => setRooms((items) => [...items, { id: roomId(), name: `Room ${items.length + 1}`, previous: '', current: '' }])}>
+              <Icon name="mdi:plus" size={18} color={theme.primary} />
+              <Text style={{ color: theme.primary, fontWeight: '700' }}>Add Room</Text>
+            </TouchableOpacity>
+            <TextField label={t('Rate per Unit')} placeholder="0.00" value={rate} onChangeText={setRateInput} keyboardType="decimal-pad" />
             <View style={[styles.preview, { backgroundColor: theme.primarySoft }]}>
               <Text style={[styles.previewText, { color: theme.primary }]}>Units: {units >= 0 ? units.toFixed(2) : 'Invalid'}</Text>
               <Text style={[styles.previewText, { color: theme.primary }]}>Amount: {calculated == null ? '—' : money(calculated)}</Text>
@@ -177,8 +243,9 @@ export default function AddBillScreen({ navigation, route }: any) {
         </View>
         <TextField label={t('Notes (Optional)')} placeholder="Add a note..." value={notes} onChangeText={setNotes} />
       </Card>
-      <Button title={editing ? t('Save Changes') : t('Save Bill')} onPress={save} style={{ marginTop: 16 }} />
-      {editing && <Button title={t('Delete Bill')} variant="outline" onPress={deleteBill} style={{ marginTop: 10 }} />}
+      </ScrollView>
+      <Button title={isSaving ? t('Saving…') : t(editing ? 'Save Changes' : 'Save Bill')} onPress={save} disabled={isSaving} style={{ marginTop: 16 }} />
+      {editing && <Button title={t('Delete Bill')} variant="outline" onPress={deleteBill} disabled={isSaving} style={{ marginTop: 10 }} />}
       </View>
       <Modal visible={showDatePicker} transparent animationType="slide" onRequestClose={() => setShowDatePicker(false)}>
         <View style={styles.modalBackdrop}>
@@ -197,8 +264,8 @@ export default function AddBillScreen({ navigation, route }: any) {
               {calendarCells.map((day, index) => {
                 const value = day ? `${calendarYear}-${String(calendarMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}` : '';
                   const selected = value === date;
-                return <TouchableOpacity key={index} disabled={!day} onPress={() => { setDate(value); setShowDatePicker(false); }} style={[styles.dateCell, selected && { backgroundColor: theme.primary }]}>
-                  {day && <Text style={{ color: selected ? '#fff' : theme.text, fontWeight: selected ? '800' : '400' }}>{localizeDigits(String(day), language)}</Text>}
+                return <TouchableOpacity key={index} disabled={!day} onPress={() => { setDate(value); setShowDatePicker(false); }} style={[styles.dateCell, selected && { backgroundColor: theme.primarySoft, borderColor: theme.primary, borderWidth: 1 }]}>
+                  {day && <Text style={{ color: theme.text, fontWeight: selected ? '800' : '400' }}>{localizeDigits(String(day), language)}</Text>}
                 </TouchableOpacity>;
               })}
             </View>
@@ -211,7 +278,9 @@ export default function AddBillScreen({ navigation, route }: any) {
 
 const styles = StyleSheet.create({
   modalOverlay: { flexGrow: 1, justifyContent: 'center', backgroundColor: 'rgba(15, 23, 42, 0.55)', paddingVertical: 22 },
-  popup: { borderRadius: 22, padding: 4, maxHeight: '94%', overflow: 'hidden' },
+  popup: { borderRadius: 22, padding: 4, height: '94%', overflow: 'hidden' },
+  formScroll: { flex: 1 },
+  formContent: { paddingBottom: 2 },
   label: { fontSize: 13, fontWeight: '600', marginBottom: 6 },
   select: { flexDirection: 'row', alignItems: 'center', gap: 8, height: 48, borderRadius: 12, paddingHorizontal: 12, borderWidth: 1, marginBottom: 8 },
   options: { borderWidth: 1, borderRadius: 12, marginBottom: 14, overflow: 'hidden' },
@@ -229,4 +298,10 @@ const styles = StyleSheet.create({
   dateCell: { width: '14.28%', height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
   preview: { flexDirection: 'row', justifyContent: 'space-between', padding: 12, borderRadius: 12, marginBottom: 14 },
   previewText: { fontWeight: '700' },
+  room: { borderWidth: 1, borderRadius: 14, padding: 12, marginBottom: 12 },
+  roomHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+  roomTitle: { fontSize: 14, fontWeight: '800' },
+  roomReadings: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 12 },
+  roomUnits: { fontSize: 12, fontWeight: '700', marginBottom: 2 },
+  addRoom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderWidth: 1, borderRadius: 12, paddingVertical: 11, marginBottom: 14 },
 });
